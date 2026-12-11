@@ -1,0 +1,11 @@
+{
+  "title": "APMC Design",
+  "description": "This web application offers seamless language switching between Hindi, Gujarati, and English, enhancing accessibility and user experience for diverse audiences.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

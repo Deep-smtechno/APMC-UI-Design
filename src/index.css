@@ -1,0 +1,69 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=block');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --color-ink: #16211c;
+  --color-ink-soft: #55635b;
+  --color-line: #e3e8e4;
+  --color-line-strong: #ccd4ce;
+  --color-canvas: #f6f8f5;
+  --color-panel: #ffffff;
+
+  --color-green: #2f7a4d;
+  --color-green-soft: #eaf4ec;
+  --color-saffron: #e07b1a;
+  --color-saffron-soft: #fbeed9;
+  --color-blue: #2563a8;
+  --color-blue-soft: #e6eff8;
+  --color-red: #c23c3c;
+  --color-red-soft: #fbe7e7;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Script-specific tuning */
+[lang='gu'], [lang='gu'] * {
+  font-family: 'Noto Sans Gujarati', sans-serif !important;
+}
+[lang='hi'], [lang='hi'] * {
+  font-family: 'Noto Sans Devanagari', sans-serif !important;
+}
+
+/* Hide scrollbars until scrolling */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 8px;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+}
+
+::selection {
+  background: var(--color-green-soft);
+  color: var(--color-green);
+}
