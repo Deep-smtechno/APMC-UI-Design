@@ -4,8 +4,10 @@ import { traderRows } from "./data";
 import {
   useApmcWorkflow,
   calculateSaleFromLines,
-  recordGutkaSale,
+  recordMultiFarmerBuyerSale,
   markOnlineSaleReceived,
+  updateArrivalPattiMeta,
+  recordFarmerSettlement,
   round2,
   type ArrivalRecord,
   type GutkaSaleEntry,
@@ -18,6 +20,145 @@ type GutkaScreen = "arrivals" | "sale" | "register" | "more";
 const inputCls =
   "w-full rounded-xl border border-line bg-canvas px-3 py-2.5 text-sm outline-none transition-colors focus:border-green focus:bg-panel";
 const labelCls = "mb-1 block text-[11px] font-semibold text-ink-soft";
+
+/* ---------- Combined Multi-Farmer Buyer Bill Modal ---------- */
+export function BuyerCombinedBillModal({
+  sales,
+  combinedBillNo,
+  onClose,
+}: {
+  sales: GutkaSaleEntry[];
+  combinedBillNo: string;
+  onClose: () => void;
+}) {
+  if (!sales.length) return null;
+  const first = sales[0];
+  const totals = sales.reduce(
+    (acc, s) => ({
+      dagina: acc.dagina + s.daginaSold,
+      weight: round2(acc.weight + s.actualWeightKg),
+      commodityAmt: round2(acc.commodityAmt + s.commodityAmount),
+      fee: round2(acc.fee + s.apmcMarketFee),
+      comm: round2(acc.comm + s.commissionCharge),
+      trolley: round2(acc.trolley + s.trolleyCharge),
+      hamali: round2(acc.hamali + s.hamaliCharge),
+      grandTotal: round2(acc.grandTotal + s.grandTotal),
+    }),
+    { dagina: 0, weight: 0, commodityAmt: 0, fee: 0, comm: 0, trolley: 0, hamali: 0, grandTotal: 0 }
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-line bg-panel p-5 shadow-2xl">
+        <div className="border-b-2 border-dashed border-line pb-3 text-center">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-green">
+            {first.commissionAgentName} · Stall {first.stallNo}
+          </div>
+          <h3 className="mt-0.5 text-base font-bold text-ink">COMBINED BUYER BILL · સંયુક્ત વેચાણ બિલ</h3>
+          <div className="mt-1 flex items-center justify-center gap-2 text-xs">
+            <span className="rounded-full bg-green-soft px-2.5 py-0.5 font-mono font-bold text-green">
+              {combinedBillNo}
+            </span>
+            <span className="rounded-full bg-canvas px-2.5 py-0.5 text-ink-soft">{sales.length} Farmer Lots</span>
+          </div>
+        </div>
+
+        <div className="mt-3 space-y-2.5 text-xs">
+          <div className="grid grid-cols-2 gap-2 rounded-xl bg-canvas p-2.5">
+            <div>
+              <span className="block text-[10px] text-ink-soft">Buyer (ખરીદનાર)</span>
+              <span className="font-bold text-ink">{first.buyerName}</span>
+            </div>
+            <div className="text-right">
+              <span className="block text-[10px] text-ink-soft">Date &amp; Time</span>
+              <span className="font-medium text-ink">
+                {first.createdAtDate} · {first.createdAtTime}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-line overflow-hidden">
+            <table className="w-full text-[11px]">
+              <thead className="bg-canvas text-[10px] text-ink-soft">
+                <tr>
+                  <th className="px-2.5 py-1.5 text-left">Farmer / Produce</th>
+                  <th className="px-2 py-1.5 text-right">Dagina</th>
+                  <th className="px-2 py-1.5 text-right">Weight</th>
+                  <th className="px-2.5 py-1.5 text-right">Amt</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {sales.map((s) => (
+                  <tr key={s.id}>
+                    <td className="px-2.5 py-1.5">
+                      <div className="font-semibold text-ink">{s.farmerName}</div>
+                      <div className="text-[10px] text-ink-soft">
+                        {s.commodityName} · {s.gatePassNo}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-bold">{s.daginaSold}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">{s.actualWeightKg} kg</td>
+                    <td className="px-2.5 py-1.5 text-right font-mono font-semibold">{money(s.commodityAmount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="rounded-xl border border-line bg-canvas p-3 space-y-1">
+            <div className="flex justify-between font-semibold">
+              <span className="text-ink">
+                Total Commodity ({totals.dagina} Dagina · {totals.weight} kg):
+              </span>
+              <span className="font-mono text-ink">{money(totals.commodityAmt)}</span>
+            </div>
+            <div className="flex justify-between text-ink-soft">
+              <span>APMC Market Fee ({first.apmcFeePercent}%):</span>
+              <span className="font-mono">+{money(totals.fee)}</span>
+            </div>
+            <div className="flex justify-between text-ink-soft">
+              <span>Commission ({first.commissionPercent}%):</span>
+              <span className="font-mono">+{money(totals.comm)}</span>
+            </div>
+            {totals.trolley > 0 && (
+              <div className="flex justify-between text-ink-soft">
+                <span>Trolley Charges:</span>
+                <span className="font-mono">+{money(totals.trolley)}</span>
+              </div>
+            )}
+            {totals.hamali > 0 && (
+              <div className="flex justify-between text-ink-soft">
+                <span>Hamali Charges:</span>
+                <span className="font-mono">+{money(totals.hamali)}</span>
+              </div>
+            )}
+            <div className="border-t border-line pt-1.5 flex justify-between text-sm font-bold">
+              <span className="text-ink">Grand Total Payable:</span>
+              <span className="font-mono text-base text-green">{money(totals.grandTotal)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 rounded-xl border border-line py-2 text-xs font-semibold text-ink-soft hover:bg-canvas"
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="flex-1 rounded-xl bg-green py-2 text-xs font-bold text-white shadow-sm"
+          >
+            Print / PDF Combined Bill
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /* ---------- Individual Buyer Bill Modal ---------- */
 export function BuyerBillModal({ sale, onClose }: { sale: GutkaSaleEntry; onClose: () => void }) {
@@ -141,7 +282,281 @@ export function BuyerBillModal({ sale, onClose }: { sale: GutkaSaleEntry; onClos
   );
 }
 
-/* ---------- Consolidated Farmer-wise Patti (પટ્ટી) Modal ---------- */
+/* ---------- Farmer Settlement Bill Modal (Cols 1-5 ONLY, No Buyer Fees/Comm/Hamali/Trolley) ---------- */
+export function FarmerBillModal({
+  arrival,
+  sales,
+  onClose,
+}: {
+  arrival: ArrivalRecord;
+  sales: GutkaSaleEntry[];
+  onClose: () => void;
+}) {
+  const [freightInput, setFreightInput] = useState(String(arrival.freightCarting ?? 0));
+  const [remarkInput, setRemarkInput] = useState(arrival.remark ?? "");
+  const [payMode, setPayMode] = useState<"Cash" | "UPI" | "Bank Transfer" | "Cheque">("Cash");
+
+  const arrivalSales = sales.filter((s) => s.arrivalId === arrival.id);
+  const totals = arrivalSales.reduce(
+    (acc, s) => ({
+      dagina: acc.dagina + s.daginaSold,
+      weight: round2(acc.weight + s.actualWeightKg),
+      commodityAmt: round2(acc.commodityAmt + s.commodityAmount),
+    }),
+    { dagina: 0, weight: 0, commodityAmt: 0 }
+  );
+
+  const freightVal = Math.max(0, round2(parseFloat(freightInput) || 0));
+  const netPayableToFarmer = round2(totals.commodityAmt - freightVal);
+  const paidSoFar = round2(arrival.farmerPaidAmount || 0);
+  const balanceDue = round2(Math.max(0, netPayableToFarmer - paidSoFar));
+  const pattiNo = `FB-${arrival.gatePassNo.replace("GP-", "")}`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-3 sm:p-4 backdrop-blur-sm">
+      <div className="w-full max-w-4xl max-h-[94vh] overflow-y-auto rounded-2xl border border-line bg-panel p-5 sm:p-6 shadow-2xl">
+        {/* Top Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-green">
+            ખેડૂત વેચાણ બિલ (FARMER SETTLEMENT BILL) · APMC Surat
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="rounded-xl bg-green px-4 py-1.5 text-xs font-bold text-white shadow-sm"
+            >
+              Print / PDF Farmer Bill
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-line px-3 py-1.5 text-xs font-semibold text-ink-soft hover:bg-canvas"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+
+        {/* Company & Stall Banner */}
+        <div className="mt-3 flex flex-wrap items-start justify-between gap-3 border-b-2 border-green/30 pb-3">
+          <div className="text-xs space-y-0.5">
+            <div className="text-ink-soft">
+              SHOP NO: <b className="font-mono text-saffron">{arrival.stallNo}</b>
+            </div>
+          </div>
+          <div className="text-center">
+            <h2 className="text-xl font-bold tracking-tight text-green">{arrival.commissionAgentName}</h2>
+            <div className="text-[11px] text-ink-soft">
+              સ્ટોલ નં. <b className="text-ink">{arrival.stallNo}</b>, ન્યૂ સરદાર માર્કેટ, સુરત (ગુજરાત)
+            </div>
+          </div>
+          <div className="text-right text-xs">
+            <div className="text-ink-soft">Farmer Bill No:</div>
+            <div className="font-mono text-sm font-bold text-ink">{pattiNo}</div>
+          </div>
+        </div>
+
+        {/* Header Fields */}
+        <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-green/25 bg-canvas p-3 text-xs sm:grid-cols-3">
+          <div className="space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">નામ શ્રી (Farmer):</span>
+              <span className="font-bold text-ink text-right">{arrival.farmerName}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">ગાંવ અને પતા (Address):</span>
+              <span className="font-medium text-ink text-right">{arrival.farmerAddress || "—"}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">ગાડી નંબર (Vehicle):</span>
+              <span className="font-mono font-bold text-ink text-right">{arrival.vehicleNo}</span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 sm:border-x sm:border-line sm:px-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-ink-soft shrink-0">રિમાર્ક (Remark):</span>
+              <input
+                type="text"
+                value={remarkInput}
+                onChange={(e) => {
+                  setRemarkInput(e.target.value);
+                  updateArrivalPattiMeta(arrival.id, { remark: e.target.value });
+                }}
+                placeholder="e.g. BNG"
+                className="w-28 rounded-lg border border-line bg-panel px-2 py-0.5 text-right text-xs font-semibold outline-none focus:border-green"
+              />
+            </div>
+            <div className="pt-1 text-center">
+              <div className="text-[10px] font-bold uppercase text-ink-soft">Avak - Sale - Bal. (વક્કલ)</div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-ink">
+                {arrival.receivedDagina}.00 / {arrival.soldDagina}.00 /{" "}
+                <span className={arrival.remainingDagina > 0 ? "text-saffron" : "text-green"}>
+                  {arrival.remainingDagina}.00
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">દિનાંક (Date):</span>
+              <span className="font-mono font-semibold text-ink">{arrival.arrivalDate}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">ગેટપાસ નં. (Gate Pass):</span>
+              <span className="font-mono font-bold text-green">{arrival.gatePassNo}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">માલ કી જાત (Commodity):</span>
+              <span className="font-bold text-ink text-right">{arrival.commodityName}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Farmer Bill Table: Columns (1) to (5) ONLY */}
+        <div className="mt-3 overflow-x-auto rounded-xl border border-green/30">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-green/30 bg-green-soft/45 text-left text-[10px] font-bold text-ink">
+                <th className="px-3 py-2.5">
+                  (૧) ગ્રાહક કા નામ
+                  <div className="font-normal text-[9px] text-ink-soft">Buyer Name &amp; Mode</div>
+                </th>
+                <th className="px-3 py-2.5 text-center">
+                  (૨) દાગીના
+                  <div className="font-normal text-[9px] text-ink-soft">Dagina</div>
+                </th>
+                <th className="px-3 py-2.5 text-right">
+                  (૩) વજન (kg)
+                  <div className="font-normal text-[9px] text-ink-soft">Weight</div>
+                </th>
+                <th className="px-3 py-2.5 text-right">
+                  (૪) ૨૦ કિ. ભાવ
+                  <div className="font-normal text-[9px] text-ink-soft">Rate/20kg</div>
+                </th>
+                <th className="px-3 py-2.5 text-right">
+                  (૫) માલ કી કિમત
+                  <div className="font-normal text-[9px] text-ink-soft">Commodity Amt</div>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {arrivalSales.map((s) => (
+                <tr key={s.id} className="hover:bg-canvas/60">
+                  <td className="px-3 py-2">
+                    <div className="font-semibold text-ink">{s.buyerName}</div>
+                    <div className="text-[10px] uppercase text-ink-soft">
+                      {s.billNo} · {s.paymentMode}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-center font-mono font-bold">{s.daginaSold}</td>
+                  <td className="px-3 py-2 text-right font-mono">{s.actualWeightKg.toFixed(3)}</td>
+                  <td className="px-3 py-2 text-right font-mono">{s.ratePer20Kg.toFixed(2)}</td>
+                  <td className="px-3 py-2 text-right font-mono font-bold text-ink">
+                    {s.commodityAmount.toFixed(2)}
+                  </td>
+                </tr>
+              ))}
+              {arrivalSales.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-ink-soft">
+                    No sales recorded yet against this Gate Pass.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+            {arrivalSales.length > 0 && (
+              <tfoot>
+                <tr className="border-t-2 border-green/30 bg-green-soft/30 font-mono font-bold text-ink">
+                  <td className="px-3 py-2.5 font-sans">TOTAL ({arrivalSales.length} Entries)</td>
+                  <td className="px-3 py-2.5 text-center">{totals.dagina}</td>
+                  <td className="px-3 py-2.5 text-right">{totals.weight.toFixed(3)}</td>
+                  <td className="px-3 py-2.5 text-right">—</td>
+                  <td className="px-3 py-2.5 text-right text-green">{totals.commodityAmt.toFixed(2)}</td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+
+        {/* Below-Table Settlement */}
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="sm:col-span-4 rounded-xl border border-line bg-canvas p-3 space-y-1.5 text-xs">
+            <label className="block font-bold text-ink">ભાડા / કાર્ટીંગ (Freight / Carting ₹)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={freightInput}
+              onChange={(e) => {
+                setFreightInput(e.target.value);
+                updateArrivalPattiMeta(arrival.id, { freightCarting: parseFloat(e.target.value) || 0 });
+              }}
+              placeholder="0.00"
+              className="w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 font-mono text-sm font-bold text-red outline-none focus:border-green"
+            />
+            <p className="text-[10px] text-ink-soft">Deducted from Col. 5 total for farmer cash settlement.</p>
+          </div>
+
+          <div className="sm:col-span-5 rounded-xl border border-green/30 bg-green-soft/35 p-3 text-xs space-y-1.5">
+            <div className="flex justify-between">
+              <span className="font-semibold text-ink-soft">ખાના નં. ૫ કા ટોટલ (Col. 5 Total):</span>
+              <span className="font-mono font-bold text-ink">{money(totals.commodityAmt)}</span>
+            </div>
+            <div className="flex justify-between text-red">
+              <span>- બાદ ટોટલ ખર્ચા (Less ભાડા/કાર્ટીંગ):</span>
+              <span className="font-mono font-semibold">-{money(freightVal)}</span>
+            </div>
+            <div className="border-t border-green/30 pt-1.5 flex justify-between text-sm font-bold">
+              <span className="text-ink">માલધની કો નકદ લેને કી રકમ (Net Farmer):</span>
+              <span className="font-mono text-base text-green">{money(netPayableToFarmer)}</span>
+            </div>
+            {paidSoFar > 0 && (
+              <div className="flex justify-between text-[11px] text-ink-soft pt-1">
+                <span>Paid ({arrival.farmerPaidMode}): {money(paidSoFar)}</span>
+                <span className="font-bold text-saffron">Balance: {money(balanceDue)}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="sm:col-span-3 rounded-xl border border-line bg-canvas p-3 flex flex-col justify-between text-xs space-y-2">
+            {balanceDue > 0 ? (
+              <>
+                <select
+                  value={payMode}
+                  onChange={(e) => setPayMode(e.target.value as "Cash" | "UPI" | "Bank Transfer" | "Cheque")}
+                  className="w-full rounded-lg border border-line bg-panel px-2 py-1 text-xs font-semibold outline-none"
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cheque">Cheque</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    recordFarmerSettlement({ arrivalId: arrival.id, amount: balanceDue, mode: payMode })
+                  }
+                  className="w-full rounded-xl bg-green py-2 text-xs font-bold text-white shadow-sm hover:opacity-95"
+                >
+                  Pay Farmer {money(balanceDue)}
+                </button>
+              </>
+            ) : (
+              <div className="grid h-full place-items-center text-center font-bold text-green">
+                ✓ Farmer Settled
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Consolidated Farmer-wise Patti (પટ્ટી) Modal — Matched to Surat APMC Physical Patti ---------- */
 export function PattiModal({
   arrival,
   sales,
@@ -151,6 +566,9 @@ export function PattiModal({
   sales: GutkaSaleEntry[];
   onClose: () => void;
 }) {
+  const [freightInput, setFreightInput] = useState(String(arrival.freightCarting ?? 0));
+  const [remarkInput, setRemarkInput] = useState(arrival.remark ?? "");
+
   const arrivalSales = sales.filter((s) => s.arrivalId === arrival.id);
   const totals = arrivalSales.reduce(
     (acc, s) => ({
@@ -166,157 +584,258 @@ export function PattiModal({
     { dagina: 0, weight: 0, commodityAmt: 0, marketFee: 0, commission: 0, hamali: 0, trolley: 0, grandTotal: 0 }
   );
 
+  const freightVal = Math.max(0, round2(parseFloat(freightInput) || 0));
+  const netPayableToFarmer = round2(totals.commodityAmt - freightVal);
   const pattiNo = `PT-${arrival.gatePassNo.replace("GP-", "")}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl border border-line bg-panel p-6 shadow-2xl">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-line pb-4">
-          <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-green">
-              CONSOLIDATED FARMER PATTI · ખેડૂત વેચાણ પટ્ટી
-            </div>
-            <h2 className="mt-0.5 text-xl font-bold text-ink">
-              {arrival.commissionAgentName}{" "}
-              <span className="ml-2 rounded-lg bg-saffron-soft px-2.5 py-0.5 font-mono text-sm text-saffron">
-                Stall {arrival.stallNo}
-              </span>
-            </h2>
-            <p className="mt-1 text-xs text-ink-soft">
-              Patti No: <b className="font-mono text-ink">{pattiNo}</b> · Gate Pass:{" "}
-              <b className="font-mono text-ink">{arrival.gatePassNo}</b> · Date: <b>{arrival.arrivalDate}</b>
-            </p>
-          </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-3 sm:p-4 backdrop-blur-sm">
+      <div className="w-full max-w-5xl max-h-[94vh] overflow-y-auto rounded-2xl border border-line bg-panel p-5 sm:p-6 shadow-2xl">
+        {/* Top Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-line">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-green">
+            બિક્રી અંક કી નકદ પરચી · કૃષિ ઉત્પન્ન બજાર સમિતિ, સુરત (APMC Surat)
+          </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => window.print()}
-              className="rounded-xl bg-green px-4 py-2 text-xs font-bold text-white shadow-sm"
+              className="rounded-xl bg-green px-4 py-1.5 text-xs font-bold text-white shadow-sm"
             >
-              Print / Download PDF Patti
+              Print / PDF Patti
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-line px-3 py-2 text-xs font-semibold text-ink-soft hover:bg-canvas"
+              className="rounded-xl border border-line px-3 py-1.5 text-xs font-semibold text-ink-soft hover:bg-canvas"
             >
               Close
             </button>
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-line bg-canvas p-3.5 text-xs sm:grid-cols-6">
-          <div>
-            <span className="block text-[10px] text-ink-soft">Farmer / Supplier</span>
-            <span className="font-bold text-ink">{arrival.farmerName}</span>
+        {/* Company & Stall Banner */}
+        <div className="mt-3 flex flex-wrap items-start justify-between gap-3 border-b-2 border-blue/30 pb-3">
+          <div className="text-xs space-y-0.5">
+            <div className="text-ink-soft">Page: <b className="font-mono text-ink">1</b></div>
+            <div className="text-ink-soft">
+              SHOP NO: <b className="font-mono text-saffron">{arrival.stallNo}</b>
+            </div>
           </div>
-          <div>
-            <span className="block text-[10px] text-ink-soft">Address / Village</span>
-            <span className="font-medium text-ink">{arrival.farmerAddress || "—"}</span>
+          <div className="text-center">
+            <h2 className="text-xl font-bold tracking-tight text-blue">{arrival.commissionAgentName}</h2>
+            <div className="text-[11px] text-ink-soft">
+              સ્ટોલ નં. <b className="text-ink">{arrival.stallNo}</b>, ન્યૂ સરદાર માર્કેટ, સુરત (ગુજરાત)
+            </div>
           </div>
-          <div>
-            <span className="block text-[10px] text-ink-soft">Vehicle No</span>
-            <span className="font-mono font-semibold text-ink">{arrival.vehicleNo}</span>
-          </div>
-          <div>
-            <span className="block text-[10px] text-ink-soft">Commodity</span>
-            <span className="font-bold text-green">{arrival.commodityName}</span>
-          </div>
-          <div>
-            <span className="block text-[10px] text-ink-soft">Received / Sold</span>
-            <span className="font-mono font-bold text-ink">
-              {arrival.receivedDagina} / {arrival.soldDagina} Dagina
-            </span>
-          </div>
-          <div>
-            <span className="block text-[10px] text-ink-soft">Remaining Dagina</span>
-            <span className={`font-mono font-bold ${arrival.remainingDagina > 0 ? "text-saffron" : "text-green"}`}>
-              {arrival.remainingDagina} Dagina
-            </span>
+          <div className="text-right text-xs">
+            <div className="text-ink-soft">નંબર (Patti No):</div>
+            <div className="font-mono text-sm font-bold text-ink">{pattiNo}</div>
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-xl border border-line">
+        {/* 3-Column Patti Header Fields (Matching Physical Patti) */}
+        <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-blue/25 bg-canvas p-3 text-xs sm:grid-cols-3">
+          {/* Left: Khedut Name, Address, Vehicle No */}
+          <div className="space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">નામ શ્રી (Farmer):</span>
+              <span className="font-bold text-ink text-right">{arrival.farmerName}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">ગાંવ અને પતા (Address):</span>
+              <span className="font-medium text-ink text-right">{arrival.farmerAddress || "—"}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">ગાડી નંબર (Vehicle):</span>
+              <span className="font-mono font-bold text-ink text-right">{arrival.vehicleNo}</span>
+            </div>
+          </div>
+
+          {/* Middle: Remark & Avak - Sale - Bal (Dagina) */}
+          <div className="space-y-1.5 sm:border-x sm:border-line sm:px-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-ink-soft shrink-0">રિમાર્ક (Remark):</span>
+              <input
+                type="text"
+                value={remarkInput}
+                onChange={(e) => {
+                  setRemarkInput(e.target.value);
+                  updateArrivalPattiMeta(arrival.id, { remark: e.target.value });
+                }}
+                placeholder="e.g. BNG / Grade A"
+                className="w-32 rounded-lg border border-line bg-panel px-2 py-0.5 text-right text-xs font-semibold outline-none focus:border-green"
+              />
+            </div>
+            <div className="pt-1 text-center">
+              <div className="text-[10px] font-bold uppercase text-ink-soft">Avak - Sale - Bal. (વક્કલ)</div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-ink">
+                {arrival.receivedDagina}.00 / {arrival.soldDagina}.00 /{" "}
+                <span className={arrival.remainingDagina > 0 ? "text-saffron" : "text-green"}>
+                  {arrival.remainingDagina}.00
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Date, Gate Pass No, Maal ki Jaat */}
+          <div className="space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">દિનાંક (Date):</span>
+              <span className="font-mono font-semibold text-ink">{arrival.arrivalDate}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">ગેટપાસ નં. (Gate Pass):</span>
+              <span className="font-mono font-bold text-green">{arrival.gatePassNo}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-ink-soft">માલ કી જાત (Commodity):</span>
+              <span className="font-bold text-ink text-right">{arrival.commodityName}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* 10-Column Physical Patti Table (૧ to ૧૦) */}
+        <div className="mt-3 overflow-x-auto rounded-xl border border-blue/30">
           <table className="w-full text-xs">
             <thead>
-              <tr className="border-b border-line bg-canvas text-left text-[10px] font-bold uppercase tracking-wider text-ink-soft">
-                <th className="px-3 py-2.5">Sr.</th>
-                <th className="px-3 py-2.5">Buyer Name</th>
-                <th className="px-3 py-2.5">Commodity</th>
-                <th className="px-3 py-2.5 text-right">Dagina</th>
-                <th className="px-3 py-2.5 text-right">Weight (kg)</th>
-                <th className="px-3 py-2.5 text-right">Rate/20kg</th>
-                <th className="px-3 py-2.5 text-right">Commodity Amt</th>
-                <th className="px-3 py-2.5 text-right">Mkt Fee</th>
-                <th className="px-3 py-2.5 text-right">Comm.</th>
-                <th className="px-3 py-2.5 text-right">Hamali</th>
-                <th className="px-3 py-2.5 text-right">Trolley</th>
-                <th className="px-3 py-2.5 text-right">Total Amt</th>
-                <th className="px-3 py-2.5">Mode</th>
+              <tr className="border-b border-blue/30 bg-blue-soft/40 text-left text-[10px] font-bold text-ink">
+                <th className="px-2.5 py-2">
+                  (૧) ગ્રાહક કા નામ
+                  <div className="font-normal text-[9px] text-ink-soft">Buyer Name &amp; Mode</div>
+                </th>
+                <th className="px-2 py-2 text-center">
+                  (૨) દાગીના
+                  <div className="font-normal text-[9px] text-ink-soft">Dagina</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૩) વજન (kg)
+                  <div className="font-normal text-[9px] text-ink-soft">Weight</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૪) ૨૦ કિ. ભાવ
+                  <div className="font-normal text-[9px] text-ink-soft">Rate/20kg</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૫) માલ કી કિમત
+                  <div className="font-normal text-[9px] text-ink-soft">Commodity Amt</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૬) માર્કેટ ફી
+                  <div className="font-normal text-[9px] text-ink-soft">Mkt Fee</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૭) કમીશન
+                  <div className="font-normal text-[9px] text-ink-soft">Commission</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૮) હમાલી
+                  <div className="font-normal text-[9px] text-ink-soft">Hamali</div>
+                </th>
+                <th className="px-2 py-2 text-right">
+                  (૯) ઈતર / ટ્રોલી
+                  <div className="font-normal text-[9px] text-ink-soft">Trolley/Other</div>
+                </th>
+                <th className="px-2.5 py-2 text-right">
+                  (૧૦) ટોટલ
+                  <div className="font-normal text-[9px] text-ink-soft">Total</div>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {arrivalSales.map((s, idx) => (
+              {arrivalSales.map((s) => (
                 <tr key={s.id} className="hover:bg-canvas/60">
-                  <td className="px-3 py-2 font-mono">{idx + 1}</td>
-                  <td className="px-3 py-2 font-semibold text-ink">{s.buyerName}</td>
-                  <td className="px-3 py-2 text-ink-soft">{s.commodityName}</td>
-                  <td className="px-3 py-2 text-right font-mono font-bold">{s.daginaSold}</td>
-                  <td className="px-3 py-2 text-right font-mono">{s.actualWeightKg}</td>
-                  <td className="px-3 py-2 text-right font-mono">{money(s.ratePer20Kg)}</td>
-                  <td className="px-3 py-2 text-right font-mono font-semibold text-ink">{money(s.commodityAmount)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-ink-soft">{money(s.apmcMarketFee)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-ink-soft">{money(s.commissionCharge)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-ink-soft">{money(s.hamaliCharge)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-ink-soft">{money(s.trolleyCharge)}</td>
-                  <td className="px-3 py-2 text-right font-mono font-bold text-green">{money(s.grandTotal)}</td>
-                  <td className="px-3 py-2 uppercase font-semibold">{s.paymentMode}</td>
+                  <td className="px-2.5 py-2">
+                    <div className="font-semibold text-ink">{s.buyerName}</div>
+                    <div className="text-[10px] uppercase text-ink-soft">
+                      {s.billNo} · {s.paymentMode}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2 text-center font-mono font-bold">{s.daginaSold}</td>
+                  <td className="px-2 py-2 text-right font-mono">{s.actualWeightKg.toFixed(3)}</td>
+                  <td className="px-2 py-2 text-right font-mono">{s.ratePer20Kg.toFixed(2)}</td>
+                  <td className="px-2 py-2 text-right font-mono font-semibold text-ink">
+                    {s.commodityAmount.toFixed(2)}
+                  </td>
+                  <td className="px-2 py-2 text-right font-mono text-ink-soft">{s.apmcMarketFee.toFixed(2)}</td>
+                  <td className="px-2 py-2 text-right font-mono text-ink-soft">{s.commissionCharge.toFixed(2)}</td>
+                  <td className="px-2 py-2 text-right font-mono text-ink-soft">{s.hamaliCharge.toFixed(2)}</td>
+                  <td className="px-2 py-2 text-right font-mono text-ink-soft">{s.trolleyCharge.toFixed(2)}</td>
+                  <td className="px-2.5 py-2 text-right font-mono font-bold text-green">
+                    {s.grandTotal.toFixed(2)}
+                  </td>
                 </tr>
               ))}
               {arrivalSales.length === 0 && (
                 <tr>
-                  <td colSpan={13} className="py-8 text-center text-ink-soft">
-                    No sales recorded yet against this arrival.
+                  <td colSpan={10} className="py-8 text-center text-ink-soft">
+                    No sales recorded yet against this Gate Pass.
                   </td>
                 </tr>
               )}
             </tbody>
             {arrivalSales.length > 0 && (
               <tfoot>
-                <tr className="border-t-2 border-line bg-green-soft/40 font-bold text-ink">
-                  <td colSpan={3} className="px-3 py-2.5">
-                    TOTAL ({arrivalSales.length} Bills)
-                  </td>
-                  <td className="px-3 py-2.5 text-right font-mono">{totals.dagina}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">{totals.weight} kg</td>
-                  <td className="px-3 py-2.5 text-right">—</td>
-                  <td className="px-3 py-2.5 text-right font-mono text-ink">{money(totals.commodityAmt)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">{money(totals.marketFee)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">{money(totals.commission)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">{money(totals.hamali)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">{money(totals.trolley)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono text-green">{money(totals.grandTotal)}</td>
-                  <td className="px-3 py-2.5"></td>
+                <tr className="border-t-2 border-blue/30 bg-blue-soft/25 font-mono font-bold text-ink">
+                  <td className="px-2.5 py-2.5 font-sans">TOTAL ({arrivalSales.length} Bills)</td>
+                  <td className="px-2 py-2.5 text-center">{totals.dagina}</td>
+                  <td className="px-2 py-2.5 text-right">{totals.weight.toFixed(3)}</td>
+                  <td className="px-2 py-2.5 text-right">—</td>
+                  <td className="px-2 py-2.5 text-right text-ink">{totals.commodityAmt.toFixed(2)}</td>
+                  <td className="px-2 py-2.5 text-right">{totals.marketFee.toFixed(2)}</td>
+                  <td className="px-2 py-2.5 text-right">{totals.commission.toFixed(2)}</td>
+                  <td className="px-2 py-2.5 text-right">{totals.hamali.toFixed(2)}</td>
+                  <td className="px-2 py-2.5 text-right">{totals.trolley.toFixed(2)}</td>
+                  <td className="px-2.5 py-2.5 text-right text-green">{totals.grandTotal.toFixed(2)}</td>
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-green/25 bg-green-soft/40 p-3 text-xs">
-            <div className="font-bold text-green">Farmer Produce Value (Separate for Farmer Settlement)</div>
-            <div className="mt-1 flex justify-between font-mono text-sm font-bold text-ink">
-              <span>Gross Commodity Value:</span>
-              <span>{money(totals.commodityAmt)}</span>
+        {/* Below-Table Footer: ભાડા / કાર્ટીંગ + Col 5 Net Farmer Settlement + Signatures */}
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
+          {/* Left: Freight / Carting (ભાડા / કાર્ટીંગ) */}
+          <div className="sm:col-span-4 rounded-xl border border-line bg-canvas p-3 space-y-1.5 text-xs">
+            <label className="block font-bold text-ink">ભાડા / કાર્ટીંગ (Freight / Carting ₹)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={freightInput}
+              onChange={(e) => {
+                setFreightInput(e.target.value);
+                updateArrivalPattiMeta(arrival.id, { freightCarting: parseFloat(e.target.value) || 0 });
+              }}
+              placeholder="0.00"
+              className="w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 font-mono text-sm font-bold text-red outline-none focus:border-green"
+            />
+            <p className="text-[10px] text-ink-soft">Deducted from Col. 5 total for farmer cash settlement.</p>
+          </div>
+
+          {/* Center: Col 5 Total - Expenses = Net Payable to Maldhani (Farmer) */}
+          <div className="sm:col-span-5 rounded-xl border border-green/30 bg-green-soft/35 p-3 text-xs space-y-1.5">
+            <div className="flex justify-between">
+              <span className="font-semibold text-ink-soft">ખાના નં. ૫ કા ટોટલ (Col. 5 Total):</span>
+              <span className="font-mono font-bold text-ink">{money(totals.commodityAmt)}</span>
+            </div>
+            <div className="flex justify-between text-red">
+              <span>- બાદ ટોટલ ખર્ચા (Less ભાડા/કાર્ટીંગ):</span>
+              <span className="font-mono font-semibold">-{money(freightVal)}</span>
+            </div>
+            <div className="border-t border-green/30 pt-1.5 flex justify-between text-sm font-bold">
+              <span className="text-ink">માલધની કો નકદ લેને કી રકમ (Net Farmer):</span>
+              <span className="font-mono text-base text-green">{money(netPayableToFarmer)}</span>
             </div>
           </div>
-          <div className="rounded-xl border border-line bg-canvas p-3 text-xs">
-            <div className="font-bold text-ink-soft">Buyer-Side Fees &amp; Charges Receivable</div>
-            <div className="mt-1 flex justify-between font-mono text-sm font-bold text-ink">
-              <span>Total Receivable from Buyers:</span>
-              <span className="text-green">{money(totals.grandTotal)}</span>
+
+          {/* Right: Signatures */}
+          <div className="sm:col-span-3 rounded-xl border border-line bg-canvas p-3 flex flex-col justify-between text-[10px] text-ink-soft">
+            <div className="flex justify-between border-b border-dashed border-line pb-2">
+              <span>બેચનેવાલે કી સહી</span>
+              <span>તોલાટ કી સહી</span>
             </div>
+            <div className="pt-2 text-right font-bold text-ink">અ. ક. એજન્ટ કી સહી ({arrival.stallNo})</div>
           </div>
         </div>
       </div>
@@ -353,6 +872,9 @@ function GutkaPhone() {
     arrivals.find((a) => a.id === selectedArrivalId) || availableArrivals[0] || arrivals[0];
 
   const [viewBill, setViewBill] = useState<GutkaSaleEntry | null>(null);
+  const [viewCombinedBill, setViewCombinedBill] = useState<{ sales: GutkaSaleEntry[]; combinedBillNo: string } | null>(
+    null
+  );
   const [viewPattiArrival, setViewPattiArrival] = useState<ArrivalRecord | null>(null);
 
   const currentAgent = traderRows.find((t) => t.id === selectedAgentId);
@@ -396,7 +918,13 @@ function GutkaPhone() {
             feeConfig={feeConfig}
             currentGutkaUser={currentGutkaUser}
             lang={lang}
-            onSaleSaved={(sale) => setViewBill(sale)}
+            onSaleSaved={(savedSales, combinedNo) => {
+              if (savedSales.length > 1) {
+                setViewCombinedBill({ sales: savedSales, combinedBillNo: combinedNo });
+              } else if (savedSales[0]) {
+                setViewBill(savedSales[0]);
+              }
+            }}
             onOpenPatti={(arr) => setViewPattiArrival(arr)}
           />
         )}
@@ -462,6 +990,13 @@ function GutkaPhone() {
       </nav>
 
       {viewBill && <BuyerBillModal sale={viewBill} onClose={() => setViewBill(null)} />}
+      {viewCombinedBill && (
+        <BuyerCombinedBillModal
+          sales={viewCombinedBill.sales}
+          combinedBillNo={viewCombinedBill.combinedBillNo}
+          onClose={() => setViewCombinedBill(null)}
+        />
+      )}
       {viewPattiArrival && (
         <PattiModal arrival={viewPattiArrival} sales={sales} onClose={() => setViewPattiArrival(null)} />
       )}
@@ -469,8 +1004,19 @@ function GutkaPhone() {
   );
 }
 
-/* ---------- Screen 1: Fast Mobile Gutka Sales Entry ---------- */
+/* ---------- Screen 1: Fast Mobile Gutka Sales Entry (Supports Multi-Farmer Cart per Buyer) ---------- */
 type WeightLineInput = { id: number; weight: string; rate: string };
+type QueuedFarmerLot = {
+  id: number;
+  arrival: ArrivalRecord;
+  lineItems: { weightKg: number; ratePer20Kg: number }[];
+  daginaCount: number;
+  totalWeightKg: number;
+  commodityAmount: number;
+  trolleyCharge: number;
+  hamaliCharge: number;
+  grandTotal: number;
+};
 
 function GutkaSaleScreen({
   arrivals,
@@ -490,16 +1036,23 @@ function GutkaSaleScreen({
   feeConfig: ReturnType<typeof useApmcWorkflow>["feeConfig"];
   currentGutkaUser?: ReturnType<typeof useApmcWorkflow>["gutkaUsers"][0];
   lang: "en" | "hi" | "gu";
-  onSaleSaved: (sale: GutkaSaleEntry) => void;
+  onSaleSaved: (sales: GutkaSaleEntry[], combinedBillNo: string) => void;
   onOpenPatti: (arr: ArrivalRecord) => void;
 }) {
   const [buyerType, setBuyerType] = useState<"registered" | "cash_sale">("registered");
   const [buyerId, setBuyerId] = useState<string>(buyers[0]?.id || "b1");
   const [buyerSearch, setBuyerSearch] = useState("");
 
+  // Multi-farmer cart for the same buyer
+  const nextLotId = useRef(1);
+  const [buyerCart, setBuyerCart] = useState<QueuedFarmerLot[]>([]);
+
   // Auto-expanding Weight & Rate lines (1 filled line = 1 Dagina)
   const nextLineId = useRef(2);
-  const [lines, setLines] = useState<WeightLineInput[]>([{ id: 1, weight: "20", rate: "260" }, { id: 2, weight: "", rate: "260" }]);
+  const [lines, setLines] = useState<WeightLineInput[]>([
+    { id: 1, weight: "20", rate: "260" },
+    { id: 2, weight: "", rate: "260" },
+  ]);
 
   // Tick-box toggles for Trolley (₹5/dagina) & Hamali (₹3/dagina)
   const [applyTrolley, setApplyTrolley] = useState(true);
@@ -543,7 +1096,6 @@ function GutkaSaleScreen({
     setLines((prev) => {
       const updated = prev.map((l) => (l.id === id ? { ...l, [field]: val } : l));
       const last = updated[updated.length - 1];
-      // Auto-add a new blank row when the last row has both weight and rate entered
       if (last && (parseFloat(last.weight) || 0) > 0 && (parseFloat(last.rate) || 0) > 0) {
         nextLineId.current += 1;
         return [...updated, { id: nextLineId.current, weight: "", rate: last.rate }];
@@ -559,33 +1111,87 @@ function GutkaSaleScreen({
     });
   };
 
+  const handleAddLotToBuyerCart = () => {
+    setErrorMsg("");
+    if (!currentArrival) {
+      setErrorMsg("Please select a Farmer Arrival first.");
+      return;
+    }
+    if (calc.daginaCount <= 0) {
+      setErrorMsg("Enter at least one Weight (kg) and Rate / 20kg before adding to bill.");
+      return;
+    }
+    const alreadyQueuedForArrival = buyerCart
+      .filter((c) => c.arrival.id === currentArrival.id)
+      .reduce((s, c) => s + c.daginaCount, 0);
+    if (alreadyQueuedForArrival + calc.daginaCount > currentArrival.remainingDagina) {
+      setErrorMsg(
+        `Only ${currentArrival.remainingDagina - alreadyQueuedForArrival} Dagina left for ${currentArrival.farmerName}.`
+      );
+      return;
+    }
+
+    setBuyerCart((prev) => [
+      ...prev,
+      {
+        id: nextLotId.current++,
+        arrival: currentArrival,
+        lineItems: calc.validLines,
+        daginaCount: calc.daginaCount,
+        totalWeightKg: calc.totalWeightKg,
+        commodityAmount: calc.commodityAmount,
+        trolleyCharge,
+        hamaliCharge,
+        grandTotal: calc.grandTotal,
+      },
+    ]);
+
+    nextLineId.current += 1;
+    setLines([{ id: nextLineId.current, weight: "", rate: lines[0]?.rate || "260" }]);
+
+    // Auto-select next available arrival if another farmer is available
+    const other = arrivals.find((a) => a.id !== currentArrival.id && a.remainingDagina > 0);
+    if (other) onSelectArrival(other.id);
+  };
+
+  const totalCombinedGrand = round2(
+    buyerCart.reduce((s, l) => s + l.grandTotal, 0) + (calc.daginaCount > 0 ? calc.grandTotal : 0)
+  );
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
 
-    if (!currentArrival) {
-      setErrorMsg("No arrival / gate pass selected.");
-      return;
-    }
     if (!currentGutkaUser) {
       setErrorMsg("No active Gutka User.");
       return;
     }
-    if (calc.daginaCount <= 0) {
+
+    const lotsToSave = buyerCart.map((c) => ({
+      arrivalId: c.arrival.id,
+      lineItems: c.lineItems,
+      trolleyCharge: c.trolleyCharge,
+      hamaliCharge: c.hamaliCharge,
+    }));
+
+    if (calc.daginaCount > 0 && currentArrival) {
+      lotsToSave.push({
+        arrivalId: currentArrival.id,
+        lineItems: calc.validLines,
+        trolleyCharge,
+        hamaliCharge,
+      });
+    }
+
+    if (!lotsToSave.length) {
       setErrorMsg("Enter at least one Weight (kg) and Rate / 20kg.");
       return;
     }
 
-    const res = recordGutkaSale({
-      arrivalId: currentArrival.id,
+    const res = recordMultiFarmerBuyerSale({
+      lots: lotsToSave,
       buyerType,
       buyerId: buyerType === "registered" ? buyerId : undefined,
-      daginaSold: calc.daginaCount,
-      actualWeightKg: calc.totalWeightKg,
-      ratePer20Kg: calc.avgRatePer20Kg,
-      lineItems: calc.validLines,
-      trolleyCharge,
-      hamaliCharge,
       paymentMode,
       onlineRef,
       onlineStatus,
@@ -598,7 +1204,8 @@ function GutkaSaleScreen({
       return;
     }
 
-    onSaleSaved(res.sale);
+    onSaleSaved(res.sales, res.combinedBillNo);
+    setBuyerCart([]);
     nextLineId.current += 1;
     setLines([{ id: nextLineId.current, weight: "", rate: lines[0]?.rate || "260" }]);
     setOnlineRef("");
@@ -828,11 +1435,64 @@ function GutkaSaleScreen({
             </div>
           )}
           <div className="border-t border-green/25 pt-1.5 flex justify-between text-xs font-bold">
-            <span className="text-ink">Grand Total:</span>
+            <span className="text-ink">This Farmer Lot Total:</span>
             <span className="font-mono text-sm text-green">{money(calc.grandTotal)}</span>
           </div>
         </div>
+
+        {/* Add Another Farmer Lot for Same Buyer */}
+        <button
+          type="button"
+          onClick={handleAddLotToBuyerCart}
+          disabled={!currentArrival || calc.daginaCount <= 0}
+          className="w-full rounded-xl border border-blue/40 bg-blue-soft/60 py-2 text-xs font-bold text-blue transition-colors hover:bg-blue hover:text-white disabled:opacity-40"
+        >
+          + Add Another Farmer Lot for This Buyer
+        </button>
       </div>
+
+      {/* Queued Farmer Lots in Buyer Cart */}
+      {buyerCart.length > 0 && (
+        <div className="rounded-2xl border border-blue/30 bg-blue-soft/25 p-3 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-bold text-blue">
+            <span>Buyer Cart ({buyerCart.length} Farmer Lot{buyerCart.length > 1 ? "s" : ""} Added)</span>
+            <button
+              type="button"
+              onClick={() => setBuyerCart([])}
+              className="text-[10px] text-red hover:underline"
+            >
+              Clear Cart
+            </button>
+          </div>
+          <div className="space-y-1.5">
+            {buyerCart.map((lot, idx) => (
+              <div
+                key={lot.id}
+                className="flex items-center justify-between rounded-xl border border-line bg-panel px-2.5 py-2 text-[11px]"
+              >
+                <div className="min-w-0 truncate">
+                  <div className="font-bold text-ink">
+                    #{idx + 1} {lot.arrival.farmerName} · {lot.arrival.commodityName}
+                  </div>
+                  <div className="text-[10px] text-ink-soft">
+                    {lot.daginaCount} Dagina · {lot.totalWeightKg} kg
+                  </div>
+                </div>
+                <div className="shrink-0 flex items-center gap-2">
+                  <span className="font-mono font-bold text-green">{money(lot.grandTotal)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBuyerCart((prev) => prev.filter((x) => x.id !== lot.id))}
+                    className="text-red font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Payment Mode */}
       <div className="rounded-2xl border border-line bg-panel p-3 space-y-2">
@@ -888,10 +1548,12 @@ function GutkaSaleScreen({
 
       <button
         type="submit"
-        disabled={!currentArrival || currentArrival.remainingDagina <= 0}
+        disabled={totalCombinedGrand <= 0}
         className="w-full rounded-2xl bg-green py-3 text-sm font-bold text-white shadow-lg shadow-green/25 transition-all active:scale-[0.99] disabled:opacity-50"
       >
-        Save Sale &amp; Print Bill ({money(calc.grandTotal)})
+        {buyerCart.length > 0
+          ? `Save ${buyerCart.length + (calc.daginaCount > 0 ? 1 : 0)} Farmer Lots & Print Combined Bill (${money(totalCombinedGrand)})`
+          : `Save Sale & Print Bill (${money(totalCombinedGrand)})`}
       </button>
     </form>
   );

@@ -48,6 +48,11 @@ export type ArrivalRecord = {
   soldDagina: number;
   remainingDagina: number;
   status: ArrivalStatus;
+  remark?: string;
+  freightCarting?: number; // ભાડા / કાર્ટીંગ (deducted from Col 5 total for farmer settlement)
+  farmerPaidAmount?: number;
+  farmerPaidDate?: string;
+  farmerPaidMode?: "Cash" | "UPI" | "Bank Transfer" | "Cheque";
 };
 
 export type GutkaUser = {
@@ -72,6 +77,7 @@ export type GutkaWeightLine = {
 export type GutkaSaleEntry = {
   id: string;
   billNo: string; // e.g. GT-2609-001
+  combinedBillNo?: string; // shared when 1 buyer buys from multiple farmers in one checkout
   pattiNo: string; // e.g. PT-GP-000123
   arrivalId: string;
   gatePassNo: string;
@@ -112,6 +118,17 @@ export type ApmcFeeConfig = {
   commissionPercent: number; // default 5%
   defaultTrolleyPerDagina: number;
   defaultHamaliPerDagina: number;
+};
+
+export type AgentLedgerEntry = {
+  id: string;
+  commissionAgentId: string;
+  date: string;
+  type: "income" | "expense" | "buyer_recovery" | "farmer_payout";
+  category: string;
+  description: string;
+  amount: number;
+  mode: "Cash" | "UPI" | "Bank Transfer" | "Cheque";
 };
 
 export type DynamicBuyer = Buyer & {
@@ -188,6 +205,7 @@ type ApmcWorkflowState = {
   sales: GutkaSaleEntry[];
   feeConfig: ApmcFeeConfig;
   buyers: DynamicBuyer[];
+  ledgerEntries: AgentLedgerEntry[];
   lastGatePassSeq: number;
   lastBillSeq: number;
 };
@@ -464,6 +482,29 @@ const initialSales: GutkaSaleEntry[] = [
   },
 ];
 
+const initialLedgerEntries: AgentLedgerEntry[] = [
+  {
+    id: "LED-001",
+    commissionAgentId: "t7",
+    date: "11 Dec 2026",
+    type: "expense",
+    category: "Staff & Tea",
+    description: "Morning tea, water & weighman snacks",
+    amount: 350,
+    mode: "Cash",
+  },
+  {
+    id: "LED-002",
+    commissionAgentId: "t7",
+    date: "10 Dec 2026",
+    type: "buyer_recovery",
+    category: "Udhar Recovery",
+    description: "Old balance received from Suresh Hotel",
+    amount: 2000,
+    mode: "UPI",
+  },
+];
+
 const initialState: ApmcWorkflowState = {
   gatePasses: initialGatePasses,
   arrivals: initialArrivals,
@@ -476,6 +517,7 @@ const initialState: ApmcWorkflowState = {
     defaultHamaliPerDagina: 3,
   },
   buyers: seedBuyers.map((b) => ({ ...b })),
+  ledgerEntries: initialLedgerEntries,
   lastGatePassSeq: 125,
   lastBillSeq: 3,
 };
@@ -486,7 +528,11 @@ function loadState(): ApmcWorkflowState {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.gatePasses) && Array.isArray(parsed.arrivals)) {
-        return parsed;
+        return {
+          ...initialState,
+          ...parsed,
+          ledgerEntries: Array.isArray(parsed.ledgerEntries) ? parsed.ledgerEntries : initialLedgerEntries,
+        };
       }
     }
   } catch {}
@@ -764,6 +810,161 @@ export function markOnlineSaleReceived(saleId: string) {
   });
 }
 
+export type MultiFarmerLotInput = {
+  arrivalId: string;
+  lineItems: { weightKg: number; ratePer20Kg: number }[];
+  trolleyCharge: number;
+  hamaliCharge: number;
+};
+
+export function recordMultiFarmerBuyerSale(input: {
+  lots: MultiFarmerLotInput[];
+  buyerType: "registered" | "cash_sale";
+  buyerId?: string;
+  paymentMode: PaymentMode;
+  onlineRef?: string;
+  onlineStatus?: OnlinePaymentStatus;
+  gutkaUser: GutkaUser;
+  lang?: Lang;
+}): { ok: true; sales: GutkaSaleEntry[]; combinedBillNo: string } | { ok: false; error: string } {
+  if (!input.lots.length) {
+    return { ok: false, error: "Please add at least one farmer lot." };
+  }
+  if (input.paymentMode === "udhar" && input.buyerType !== "registered") {
+    return { ok: false, error: "Credit / Udhar sales require selecting a Registered Buyer." };
+  }
+
+  let resolvedBuyerName = "Cash Sale";
+  let resolvedBuyerId: string | undefined = undefined;
+  if (input.buyerType === "registered") {
+    const buyer = memoryState.buyers.find((b) => b.id === input.buyerId);
+    if (!buyer) {
+      return { ok: false, error: "Please select a Registered Buyer." };
+    }
+    resolvedBuyerId = buyer.id;
+    resolvedBuyerName = buyer.name[input.lang || "en"];
+  }
+
+  // Validate all lots & check combined Dagina per arrival before committing
+  const daginaByArrival = new Map<string, number>();
+  for (let i = 0; i < input.lots.length; i++) {
+    const lot = input.lots[i];
+    const arrival = memoryState.arrivals.find((a) => a.id === lot.arrivalId);
+    if (!arrival) {
+      return { ok: false, error: `Lot #${i + 1}: Arrival record not found.` };
+    }
+    if (arrival.commissionAgentId !== input.gutkaUser.commissionAgentId) {
+      return { ok: false, error: `Lot #${i + 1}: Arrival belongs to a different Commission Agent.` };
+    }
+    const validCount = lot.lineItems.filter((l) => l.weightKg > 0 && l.ratePer20Kg > 0).length;
+    if (validCount <= 0) {
+      return { ok: false, error: `Lot #${i + 1} (${arrival.farmerName}): Enter at least one Weight and Rate.` };
+    }
+    const prev = daginaByArrival.get(arrival.id) || 0;
+    const nextTotal = prev + validCount;
+    if (nextTotal > arrival.remainingDagina) {
+      return {
+        ok: false,
+        error: `Cannot sell ${nextTotal} Dagina of ${arrival.farmerName} (${arrival.gatePassNo}). Only ${arrival.remainingDagina} remaining.`,
+      };
+    }
+    daginaByArrival.set(arrival.id, nextTotal);
+  }
+
+  const now = new Date();
+  const createdAtDate = now.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const createdAtTime = now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+  const createdAtIso = now.toISOString();
+
+  let seq = memoryState.lastBillSeq;
+  const combinedBillNo = input.lots.length > 1 ? `CB-2612-${String(seq + 1).padStart(3, "0")}` : "";
+
+  const newSales: GutkaSaleEntry[] = input.lots.map((lot, idx) => {
+    seq += 1;
+    const arrival = memoryState.arrivals.find((a) => a.id === lot.arrivalId)!;
+    const calc = calculateSaleFromLines({
+      lines: lot.lineItems,
+      apmcFeePercent: memoryState.feeConfig.apmcFeePercent,
+      commissionPercent: memoryState.feeConfig.commissionPercent,
+      trolleyCharge: lot.trolleyCharge,
+      hamaliCharge: lot.hamaliCharge,
+    });
+
+    return {
+      id: `SALE-${Date.now()}-${idx}`,
+      billNo: `GT-2612-${String(seq).padStart(3, "0")}`,
+      combinedBillNo: combinedBillNo || undefined,
+      pattiNo: `PT-${arrival.gatePassNo.replace("GP-", "")}`,
+      arrivalId: arrival.id,
+      gatePassNo: arrival.gatePassNo,
+      farmerName: arrival.farmerName,
+      farmerAddress: arrival.farmerAddress,
+      commodityId: arrival.commodityId,
+      commodityName: arrival.commodityName,
+      commissionAgentId: arrival.commissionAgentId,
+      commissionAgentName: arrival.commissionAgentName,
+      stallNo: arrival.stallNo,
+      buyerType: input.buyerType,
+      buyerId: resolvedBuyerId,
+      buyerName: resolvedBuyerName,
+      daginaSold: calc.daginaCount,
+      actualWeightKg: calc.totalWeightKg,
+      ratePer20Kg: calc.avgRatePer20Kg,
+      lineItems: calc.validLines,
+      commodityAmount: calc.commodityAmount,
+      apmcFeePercent: memoryState.feeConfig.apmcFeePercent,
+      apmcMarketFee: calc.apmcMarketFee,
+      commissionPercent: memoryState.feeConfig.commissionPercent,
+      commissionCharge: calc.commissionCharge,
+      trolleyCharge: calc.trolley,
+      hamaliCharge: calc.hamali,
+      grandTotal: calc.grandTotal,
+      paymentMode: input.paymentMode,
+      onlineRef: input.paymentMode === "online" ? input.onlineRef?.trim() : undefined,
+      onlineStatus: input.paymentMode === "online" ? input.onlineStatus || "pending_confirmation" : undefined,
+      gutkaUserId: input.gutkaUser.id,
+      gutkaUserName: `${input.gutkaUser.name} (${input.gutkaUser.code})`,
+      createdAtDate,
+      createdAtTime,
+      createdAtIso,
+    };
+  });
+
+  const totalGrandAll = round2(newSales.reduce((s, x) => s + x.grandTotal, 0));
+
+  const updatedArrivals = memoryState.arrivals.map((a) => {
+    const deduct = daginaByArrival.get(a.id) || 0;
+    if (!deduct) return a;
+    const sold = a.soldDagina + deduct;
+    const rem = Math.max(0, a.receivedDagina - sold);
+    const status: ArrivalStatus = rem === 0 ? "fully_sold" : sold > 0 ? "partially_sold" : "pending_sale";
+    return { ...a, soldDagina: sold, remainingDagina: rem, status };
+  });
+
+  const updatedBuyers =
+    input.paymentMode === "udhar" && resolvedBuyerId
+      ? memoryState.buyers.map((b) =>
+          b.id === resolvedBuyerId
+            ? {
+                ...b,
+                outstanding: round2(b.outstanding + totalGrandAll),
+                last: `${newSales.length} lots (${round2(newSales.reduce((w, x) => w + x.actualWeightKg, 0))}kg)`,
+              }
+            : b
+        )
+      : memoryState.buyers;
+
+  commit({
+    ...memoryState,
+    arrivals: updatedArrivals,
+    buyers: updatedBuyers,
+    sales: [...newSales.reverse(), ...memoryState.sales],
+    lastBillSeq: seq,
+  });
+
+  return { ok: true, sales: newSales, combinedBillNo: combinedBillNo || newSales[0].billNo };
+}
+
 export function addGutkaUser(input: { name: string; phone: string; commissionAgentId: string }) {
   const agentUsers = memoryState.gutkaUsers.filter((u) => u.commissionAgentId === input.commissionAgentId);
   const code = `GU-${100 + memoryState.gutkaUsers.length + 1}`;
@@ -797,6 +998,110 @@ export function updateApmcFeeConfig(cfg: Partial<ApmcFeeConfig>) {
   });
 }
 
+export function updateArrivalPattiMeta(
+  arrivalId: string,
+  meta: { freightCarting?: number; remark?: string }
+) {
+  commit({
+    ...memoryState,
+    arrivals: memoryState.arrivals.map((a) =>
+      a.id === arrivalId
+        ? {
+            ...a,
+            freightCarting:
+              meta.freightCarting !== undefined ? round2(Math.max(0, meta.freightCarting)) : a.freightCarting,
+            remark: meta.remark !== undefined ? meta.remark : a.remark,
+          }
+        : a
+    ),
+  });
+}
+
+export function recordFarmerSettlement(input: {
+  arrivalId: string;
+  amount: number;
+  mode: "Cash" | "UPI" | "Bank Transfer" | "Cheque";
+  note?: string;
+}) {
+  const arrival = memoryState.arrivals.find((a) => a.id === input.arrivalId);
+  if (!arrival) return;
+  const amt = round2(Math.max(0, input.amount));
+  if (amt <= 0) return;
+
+  const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const entry: AgentLedgerEntry = {
+    id: `LED-${Date.now()}`,
+    commissionAgentId: arrival.commissionAgentId,
+    date: today,
+    type: "farmer_payout",
+    category: "Farmer Settlement",
+    description: `${arrival.farmerName} (${arrival.gatePassNo} · ${arrival.commodityName})${input.note ? ` - ${input.note}` : ""}`,
+    amount: amt,
+    mode: input.mode,
+  };
+
+  commit({
+    ...memoryState,
+    arrivals: memoryState.arrivals.map((a) =>
+      a.id === arrival.id
+        ? {
+            ...a,
+            farmerPaidAmount: round2((a.farmerPaidAmount || 0) + amt),
+            farmerPaidDate: today,
+            farmerPaidMode: input.mode,
+          }
+        : a
+    ),
+    ledgerEntries: [entry, ...memoryState.ledgerEntries],
+  });
+}
+
+export function collectBuyerUdhar(input: {
+  buyerId: string;
+  commissionAgentId: string;
+  amount: number;
+  mode: "Cash" | "UPI" | "Bank Transfer" | "Cheque";
+}) {
+  const buyer = memoryState.buyers.find((b) => b.id === input.buyerId);
+  if (!buyer) return;
+  const amt = round2(Math.max(0, input.amount));
+  if (amt <= 0) return;
+
+  const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const entry: AgentLedgerEntry = {
+    id: `LED-${Date.now()}`,
+    commissionAgentId: input.commissionAgentId,
+    date: today,
+    type: "buyer_recovery",
+    category: "Udhar Recovery",
+    description: `Payment received from ${buyer.name.en}`,
+    amount: amt,
+    mode: input.mode,
+  };
+
+  commit({
+    ...memoryState,
+    buyers: memoryState.buyers.map((b) =>
+      b.id === buyer.id ? { ...b, outstanding: round2(Math.max(0, b.outstanding - amt)) } : b
+    ),
+    ledgerEntries: [entry, ...memoryState.ledgerEntries],
+  });
+}
+
+export function addAgentLedgerEntry(input: Omit<AgentLedgerEntry, "id" | "date">) {
+  const today = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const entry: AgentLedgerEntry = {
+    ...input,
+    id: `LED-${Date.now()}`,
+    date: today,
+    amount: round2(Math.max(0, input.amount)),
+  };
+  commit({
+    ...memoryState,
+    ledgerEntries: [entry, ...memoryState.ledgerEntries],
+  });
+}
+
 export function useApmcWorkflow(commissionAgentId?: string) {
   const [state, setState] = useState<ApmcWorkflowState>(memoryState);
 
@@ -817,6 +1122,9 @@ export function useApmcWorkflow(commissionAgentId?: string) {
   const agentGutkaUsers = commissionAgentId
     ? state.gutkaUsers.filter((u) => u.commissionAgentId === commissionAgentId)
     : state.gutkaUsers;
+  const agentLedger = commissionAgentId
+    ? (state.ledgerEntries || []).filter((l) => l.commissionAgentId === commissionAgentId)
+    : state.ledgerEntries || [];
 
   return {
     ...state,
@@ -826,6 +1134,7 @@ export function useApmcWorkflow(commissionAgentId?: string) {
     allSales: state.sales,
     gutkaUsers: agentGutkaUsers,
     allGutkaUsers: state.gutkaUsers,
+    ledgerEntries: agentLedger,
     nextGatePassNo: `GP-${String(state.lastGatePassSeq + 1).padStart(6, "0")}`,
   };
 }
